@@ -2,15 +2,14 @@ name: Build GitFast.exe
 
 on:
   push:
-    tags:
-      - 'v*'          # 推送 v 开头的 tag 时触发
-  workflow_dispatch:   # 手动触发按钮
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
     permissions:
-      contents: write  # 需要写入权限来创建 Release
+      contents: write
 
     steps:
       - name: Checkout code
@@ -24,25 +23,15 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install pyinstaller
+          if (Test-Path requirements.txt) { pip install -r requirements.txt }
 
-      - name: Build exe
-        run: python build.py
+      - name: Build with PyInstaller
+        run: |
+          pyinstaller --onefile --console gitfast.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: GitFast-exe
-          path: dist/GitFast.exe
-          retention-days: 30
-
-      - name: Create Release and Upload exe
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/GitFast.exe
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          path: dist/gitfast.exe
