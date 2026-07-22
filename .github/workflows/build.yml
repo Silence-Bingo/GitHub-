@@ -28,10 +28,10 @@ jobs:
 
       - name: Build with PyInstaller
         run: |
-          pyinstaller --onefile --console gitfast.py
+          pyinstaller --onefile --console run.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: GitFast-exe
-          path: dist/gitfast.exe
+          path: dist/run.exe
