@@ -69,4 +69,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ---
 
-[1.0.0]: https://github.com/user/gitfast/releases/tag/v1.0.0
+## [1.1.0] - 2026-07-22
+
+### 新增功能
+
+- **IP 定时自动更新** — 加速状态下每隔 N 小时自动刷新 IP 并更新 hosts
+- **更新间隔配置** — 在设置界面可选择自动更新间隔（禁用/3/6/12/24 小时）
+- **GitHub Actions 自动发布** — 推送 tag 时自动创建 Release 并上传 exe
+
+### 优化
+
+- 完善 GitHub Actions 工作流，添加 Release 自动上传功能
+- 优化定时更新时的状态提示
+
+---
+
+[1.1.0]: https://github.com/Silence-Bingo/GitHub-/releases/tag/v1.1.0
+[1.0.0]: https://github.com/Silence-Bingo/GitHub-/releases/tag/v1.0.0
