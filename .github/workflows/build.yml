@@ -9,6 +9,9 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write  # 需要写入权限来创建 Release
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -32,3 +35,14 @@ jobs:
           name: GitFast-exe
           path: dist/GitFast.exe
           retention-days: 30
+
+      - name: Create Release and Upload exe
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/GitFast.exe
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

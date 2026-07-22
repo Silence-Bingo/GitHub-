@@ -10,14 +10,17 @@ GitFast GUI - 现代化 PyQt6 界面
 """
 
 import json
+import logging
 import sys
 from pathlib import Path
+
+logger = logging.getLogger("gitfast.gui")
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QProgressBar, QFrame, QMenu,
     QMessageBox, QDialog, QListWidget, QListWidgetItem,
-    QSystemTrayIcon, QGroupBox, QCheckBox
+    QSystemTrayIcon, QGroupBox, QCheckBox, QComboBox
 )
 from PyQt6.QtCore import (
     Qt, QThread, pyqtSignal, QTimer, QSize,
@@ -40,6 +43,7 @@ _DEFAULT_SETTINGS = {
     "theme": "dark",
     "auto_start": False,
     "minimize_to_tray": True,
+    "auto_update_interval": 6,  # 自动更新间隔（小时），0 表示禁用
 }
 
 
@@ -617,6 +621,22 @@ class StopWorker(QThread):
         self.finished.emit(result.success, result.message)
 
 
+class UpdateWorker(QThread):
+    """IP 更新工作线程"""
+    progress = pyqtSignal(str, float)  # message, percentage
+    finished = pyqtSignal(bool, str, dict)  # success, message, ip_map
+
+    def __init__(self, core: GitFastCore):
+        super().__init__()
+        self.core = core
+
+    def run(self):
+        result = self.core.update_acceleration(
+            progress_callback=lambda msg, pct: self.progress.emit(msg, pct)
+        )
+        self.finished.emit(result.success, result.message, result.ip_map)
+
+
 # ── 主窗口 ────────────────────────────────────────────────────────
 
 class GitFastWindow(QMainWindow):
@@ -630,8 +650,10 @@ class GitFastWindow(QMainWindow):
 
         self._init_ui()
         self._init_tray()
+        self._init_auto_update_timer()
         self._check_initial_state()
         self._apply_theme(self._settings.get("theme", "dark"), animate=False)
+        self._init_update_interval_combo()
 
     def _init_ui(self):
         """初始化界面"""
@@ -725,6 +747,14 @@ class GitFastWindow(QMainWindow):
         self.autostart_checkbox.toggled.connect(self._on_autostart_toggled)
         settings_layout.addWidget(self.autostart_checkbox)
 
+        # 自动更新间隔选择
+        self.update_interval_combo = QComboBox()
+        self.update_interval_combo.addItems(["禁用", "3 小时", "6 小时", "12 小时", "24 小时"])
+        self.update_interval_combo.setToolTip("设置 IP 自动更新间隔")
+        self.update_interval_combo.currentIndexChanged.connect(self._on_update_interval_changed)
+        settings_layout.addWidget(QLabel("自动更新:"))
+        settings_layout.addWidget(self.update_interval_combo)
+
         settings_layout.addStretch()
         layout.addLayout(settings_layout)
 
@@ -776,6 +806,68 @@ class GitFastWindow(QMainWindow):
 
         self._tray_icon.setContextMenu(tray_menu)
         self._tray_icon.show()
+
+    def _init_auto_update_timer(self):
+        """初始化自动更新定时器"""
+        self._update_timer = QTimer()
+        self._update_timer.timeout.connect(self._auto_update_ips)
+        self._update_worker = None
+
+    def _init_update_interval_combo(self):
+        """初始化更新间隔下拉框"""
+        interval_hours = self._settings.get("auto_update_interval", 6)
+        interval_index_map = {0: 0, 3: 1, 6: 2, 12: 3, 24: 4}
+        index = interval_index_map.get(interval_hours, 2)
+        self.update_interval_combo.setCurrentIndex(index)
+
+    def _start_auto_update_timer(self):
+        """启动自动更新定时器"""
+        interval_hours = self._settings.get("auto_update_interval", 6)
+        if interval_hours > 0:
+            interval_ms = interval_hours * 60 * 60 * 1000  # 转换为毫秒
+            self._update_timer.start(interval_ms)
+            logger.info("自动更新定时器已启动，间隔 %d 小时", interval_hours)
+        else:
+            logger.info("自动更新已禁用")
+
+    def _stop_auto_update_timer(self):
+        """停止自动更新定时器"""
+        self._update_timer.stop()
+        logger.info("自动更新定时器已停止")
+
+    def _auto_update_ips(self):
+        """定时自动更新 IP"""
+        if not self._is_active:
+            return
+
+        logger.info("触发定时 IP 更新")
+        self._update_worker = UpdateWorker(self.core)
+        self._update_worker.progress.connect(self._on_update_progress)
+        self._update_worker.finished.connect(self._on_update_done)
+        self._update_worker.start()
+
+        # 显示更新状态
+        self.message_label.setText("🔄 正在自动更新 IP...")
+
+    def _on_update_progress(self, message: str, percentage: float):
+        """更新进度回调"""
+        self.message_label.setText(f"🔄 {message}")
+
+    def _on_update_done(self, success: bool, message: str, ip_map: dict):
+        """更新完成回调"""
+        if success:
+            self._ip_map = ip_map
+            self._show_detail(ip_map)
+            self.message_label.setText(f"✅ {message}")
+            self._tray_icon.showMessage(
+                "GitFast",
+                f"✅ IP 已自动更新！优化了 {len(ip_map)} 个域名",
+                QSystemTrayIcon.MessageIcon.Information,
+                3000,
+            )
+        else:
+            self.message_label.setText(f"⚠️ 自动更新失败：{message}")
+            logger.warning("自动更新失败：%s", message)
 
     def _on_tray_activated(self, reason):
         """托盘图标被点击"""
@@ -891,6 +983,20 @@ class GitFastWindow(QMainWindow):
         self._settings["auto_start"] = checked
         _save_settings(self._settings)
 
+    def _on_update_interval_changed(self, index: int):
+        """自动更新间隔变更"""
+        interval_map = {0: 0, 1: 3, 2: 6, 3: 12, 4: 24}  # 索引 -> 小时
+        interval_hours = interval_map.get(index, 6)
+        self._settings["auto_update_interval"] = interval_hours
+        _save_settings(self._settings)
+
+        # 如果加速正在运行，更新定时器
+        if self._is_active:
+            if interval_hours > 0:
+                self._start_auto_update_timer()
+            else:
+                self._stop_auto_update_timer()
+
     # ── 窗口显示动画 ──────────────────────────────────────────────
 
     def showEvent(self, event):
@@ -929,6 +1035,8 @@ class GitFastWindow(QMainWindow):
             self._ip_map = state.get("ip_map", {})
             self._update_ui_active()
             self._update_tray_state()
+            # 启动自动更新定时器
+            self._start_auto_update_timer()
 
     # ── 按钮事件 ──────────────────────────────────────────────────
 
@@ -994,6 +1102,8 @@ class GitFastWindow(QMainWindow):
             self._update_ui_active()
             self._update_tray_state()
             self._show_detail(ip_map)
+            # 启动自动更新定时器
+            self._start_auto_update_timer()
             # 加速成功时显示托盘通知
             self._tray_icon.showMessage(
                 "GitFast",
@@ -1016,6 +1126,8 @@ class GitFastWindow(QMainWindow):
             self._update_ui_inactive()
             self._update_tray_state()
             self.detail_group.hide()
+            # 停止自动更新定时器
+            self._stop_auto_update_timer()
             self._tray_icon.showMessage(
                 "GitFast",
                 f"⏹ {message}",
@@ -1194,6 +1306,7 @@ class GitFastWindow(QMainWindow):
                 event.ignore()
                 return
             elif reply == QMessageBox.StandardButton.Yes:
+                self._stop_auto_update_timer()
                 self.core.stop_acceleration()
 
         self._tray_icon.hide()
@@ -1208,6 +1321,7 @@ class GitFastWindow(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )
             if reply == QMessageBox.StandardButton.Yes:
+                self._stop_auto_update_timer()
                 self.core.stop_acceleration()
             else:
                 return

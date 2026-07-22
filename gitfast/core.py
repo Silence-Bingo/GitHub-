@@ -570,6 +570,66 @@ class GitFastCore:
             logger.exception("停止加速遇到未知错误")
             return AccelerateResult(success=False, message=f"未知错误: {exc}")
 
+    def update_acceleration(self, progress_callback=None) -> AccelerateResult:
+        """
+        更新加速 IP（不清除 hosts 标记，仅更新 IP）
+        用于定时自动更新场景
+        """
+        try:
+            if not self._active:
+                return AccelerateResult(success=False, message="加速未启用，无需更新")
+
+            # 1. 获取最新 IP（强制刷新缓存）
+            if progress_callback:
+                progress_callback("正在获取最新 IP 数据...", 10)
+
+            # 清除缓存，强制联网获取
+            if _CACHE_FILE.exists():
+                _CACHE_FILE.unlink()
+
+            ip_map = self.fetch_ips_from_sources(progress_callback)
+
+            if not ip_map:
+                return AccelerateResult(
+                    success=False,
+                    message="无法获取最新 IP 数据，请检查网络连接",
+                )
+
+            # 2. 并发测速
+            if progress_callback:
+                progress_callback("测速选优中...", 50)
+            best_ips = self.find_best_ips(ip_map, progress_callback)
+
+            if not best_ips:
+                return AccelerateResult(
+                    success=False,
+                    message="所有 IP 测速失败，请检查网络连接",
+                )
+
+            # 3. 更新 hosts
+            if progress_callback:
+                progress_callback("更新 hosts 文件...", 90)
+            self.write_hosts(best_ips)
+
+            # 4. 保存状态
+            self._save_state(best_ips)
+
+            if progress_callback:
+                progress_callback("更新完成！", 100)
+
+            return AccelerateResult(
+                success=True,
+                message=f"IP 已更新！优化了 {len(best_ips)} 个域名",
+                ip_map=best_ips,
+            )
+
+        except RuntimeError as exc:
+            logger.error("更新加速失败: %s", exc)
+            return AccelerateResult(success=False, message=str(exc))
+        except Exception as exc:
+            logger.exception("更新加速遇到未知错误")
+            return AccelerateResult(success=False, message=f"未知错误: {exc}")
+
     def restore_backup(self, backup_path: Path) -> AccelerateResult:
         """从备份还原 hosts 文件"""
         try:
